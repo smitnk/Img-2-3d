@@ -1,18 +1,18 @@
 	Command being timed: "sudo systemd-run --scope -q -p MemoryMax=2G -p MemorySwapMax=0 taskset -c 0-3 chroot /home/runner/work/Img-2-3d/Img-2-3d/x env HOME=/root /opt/blender/blender -b --factory-startup --python-exit-code 1 --python /w/p3sam_interactive.py -- encode --mesh /w/in/char2.glb --cache /w/cache --models /opt/p3sam --threads 4"
-	User time (seconds): 13.07
-	System time (seconds): 2.35
-	Percent of CPU this job got: 169%
-	Elapsed (wall clock) time (h:mm:ss or m:ss): 0:09.09
+	User time (seconds): 13.13
+	System time (seconds): 2.36
+	Percent of CPU this job got: 170%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 0:09.07
 	Average shared text size (kbytes): 0
 	Average unshared data size (kbytes): 0
 	Average stack size (kbytes): 0
 	Average total size (kbytes): 0
-	Maximum resident set size (kbytes): 899252
+	Maximum resident set size (kbytes): 899304
 	Average resident set size (kbytes): 0
 	Major (requiring I/O) page faults: 3
-	Minor (reclaiming a frame) page faults: 1419579
-	Voluntary context switches: 2319
-	Involuntary context switches: 736
+	Minor (reclaiming a frame) page faults: 1420743
+	Voluntary context switches: 2528
+	Involuntary context switches: 725
 	Swaps: 0
 	File system inputs: 272
 	File system outputs: 335216

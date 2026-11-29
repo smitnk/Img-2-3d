@@ -1,0 +1,4 @@
+P3I prompt done 0.75s (heads 0.70s) candidates [567, 1374, 26106] peak rss 422 MB
+Blender 4.2.3 LTS (hash 0e22e4fcea03 built 2026-11-01 06:03:14)
+
+Blender quit

@@ -49,6 +49,14 @@ class BlenderRunner(private val context: Context, private val runtime: BlenderRu
         }.getOrElse { if (it is kotlinx.coroutines.CancellationException) throw it; coroutineContext.ensureActive(); r }
     }
 
+    /**
+     * Runs [script] with exactly [args] (no `--out` appended, no output GLB required, no postprocess): the interactive Select-parts
+     * commands. [binds] are extra host dir -> guest path mounts (the per-model cache). With [clearOut] /tmp/forge-job is wiped first.
+     * Returns the host folder of /tmp/forge-job (what the script wrote to `--out /tmp/forge-job`).
+     */
+    suspend fun runRaw(script: String, args: List<String>, threads: Int, binds: List<Pair<File, String>>, clearOut: Boolean, onLine: (String) -> Unit): File =
+        lock.withLock { exec(script, args, threads, "glb", onLine, clearOut = clearOut, raw = true, binds = binds).glb }
+
     /** texproject.py --render: writes render_<view>.png files; returns the output folder. */
     suspend fun renderViews(args: List<String>, threads: Int, onLine: (String) -> Unit): File =
         lock.withLock { exec("texproject.py", args, threads, "png", onLine).glb.parentFile!! }
@@ -95,6 +103,7 @@ class BlenderRunner(private val context: Context, private val runtime: BlenderRu
 
     private suspend fun exec(
         script: String, args: List<String>, threads: Int, outExt: String, onLine: (String) -> Unit, clearOut: Boolean = true,
+        raw: Boolean = false, binds: List<Pair<File, String>> = emptyList(),
     ): BlenderResult = withContext(Dispatchers.IO) {
         check(runtime.isReady()) { "Blender engine is not installed" }
         val scripts = ScriptAssets.install(context)
@@ -103,15 +112,17 @@ class BlenderRunner(private val context: Context, private val runtime: BlenderRu
         if (clearOut) hostOut.deleteRecursively()
         hostOut.mkdirs()
         val cmd = proot(
+            *binds.flatMap { (host, guestPath) -> listOf("-b", "${host.apply { mkdirs() }.path}:$guestPath") }.toTypedArray(),
             "-b", "${scripts.path}:/opt/app",
             "-b", "${File(context.filesDir, "bodypack").apply { mkdirs() }.path}:/opt/bodypack", // Body Creator assets
             "-b", "${File(context.filesDir, "curiomesh").apply { mkdirs() }.path}:/opt/curiomesh", // Smart Mesh (CurioMesh)
             "-b", "${File(context.filesDir, "unirig").apply { mkdirs() }.path}:/opt/unirig", // Rig with UniRig
             "-b", "${File(context.filesDir, "hunyuanpaint").apply { mkdirs() }.path}:/opt/hunyuanpaint", // Hunyuan Paint
+            "-b", "${File(context.filesDir, "p3sam").apply { mkdirs() }.path}:/opt/p3sam", // Auto Split (P3-SAM)
             "-w", "/opt/app",
             "/opt/blender/blender", "-b", "--factory-startup", "-t", threads.toString(),
             "--python-exit-code", "1", "--python", script, "--",
-        ) + args + listOf("--out", guestOut)
+        ) + args + (if (raw) emptyList() else listOf("--out", guestOut))
 
         val pb = guest(cmd)
         val log = ArrayDeque<String>()
@@ -129,6 +140,10 @@ class BlenderRunner(private val context: Context, private val runtime: BlenderRu
             p.waitFor(30, TimeUnit.SECONDS)
             coroutineContext.ensureActive()
             val code = if (p.isAlive) -1 else p.exitValue()
+            if (raw) {
+                if (code != 0) throw BlenderException("Blender exited with code $code\n" + log.takeLast(25).joinToString("\n"), log.toList())
+                return@withContext BlenderResult(hostOut, null, JSONObject(), (System.nanoTime() - t0) / 1e9, log.toList())
+            }
             val glb = hostOut.listFiles { f -> f.extension == outExt }?.firstOrNull()
             if (code != 0 || glb == null || glb.length() == 0L) {
                 throw BlenderException("Blender exited with code $code\n" + log.takeLast(25).joinToString("\n"), log.toList())

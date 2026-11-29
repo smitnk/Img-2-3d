@@ -1,0 +1,131 @@
+name: P3-SAM interactive (tap to select) in the phone's Blender (aarch64) -> pack version 2
+
+# Builds pack v2 from the files of release p3sam-v1 (ONNX unchanged, p3sam_py.zip rebuilt with p3s_glb.py + p3s_interactive.py), then runs the app's real
+# wrapper app/src/main/assets/blender/p3sam_interactive.py in the blender-runtime-v1 userland on an ARM64 runner under phone-like limits
+# (taskset 4 cores, systemd-run MemoryMax=2G): encode (time + peak RSS), 5 prompts (head, arm, leg, other arm, other leg), split with 3 parts,
+# and the old p3sam_split.py as a regression check. Pictures go to branch p3sam-out under interactive/. publish=true uploads p3sam_py.zip + p3sam_info.json.
+on:
+  push:
+    branches: [batch-repair-enhance]
+    paths: [".github/workflows/p3sam-interactive.yml", "tools/p3sam/phone/p3s_glb.py", "tools/p3sam/phone/p3s_interactive.py", "app/src/main/assets/blender/p3sam_interactive.py", "tools/p3sam/interactive_preview.py"]
+  workflow_dispatch:
+    inputs:
+      publish: { description: "publish pack version 2 into release p3sam-v1", type: boolean, default: false }
+      cores: { description: "cores (taskset)", default: "0-3" }
+permissions:
+  contents: write
+  actions: read
+concurrency: { group: p3sam-interactive, cancel-in-progress: true }
+env:
+  GH_TOKEN: ${{ github.token }}
+  GITHUB_REPOSITORY: ${{ github.repository }}
+jobs:
+  arm:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Blender runtime + release files + mesh
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/android "$AGENT_TOOLSDIRECTORY"
+          sudo apt-get install -y -qq time
+          mkdir out w w/in w/out pack rel
+          gh release download blender-runtime-v1 -R $GITHUB_REPOSITORY -p blender-runtime-arm64.tar.gz
+          mkdir x && sudo tar -xzf blender-runtime-arm64.tar.gz -C x && rm blender-runtime-arm64.tar.gz
+          R=$(dirname $(dirname $(dirname $(sudo find x -path '*opt/blender/blender' -type f | head -1)))); echo "R=$PWD/$R" >> $GITHUB_ENV
+          git fetch -q --depth 1 origin render-scene && git show FETCH_HEAD:tools/scene/char2.glb > w/in/char2.glb
+          gh release download p3sam-v1 -R $GITHUB_REPOSITORY -D rel --clobber
+          ls -la rel w/in
+      - name: Pack version 2
+        run: |
+          python3 tools/p3sam/phone/make_pack.py --onnx rel --base-zip rel/p3sam_py.zip --license rel/LICENSE.txt --out pack --version 2 | tee out/pack.txt
+          cp app/src/main/assets/blender/p3sam_interactive.py app/src/main/assets/blender/p3sam_split.py w/
+          sudo mount --bind /proc $R/proc; sudo mount --bind /dev $R/dev; sudo mount --bind /sys $R/sys
+          sudo mkdir -p $R/w $R/opt/p3sam && sudo mount --bind $PWD/w $R/w && sudo mount --bind $PWD/pack $R/opt/p3sam
+      - name: "Encode, 5 prompts, split, Auto Split regression (4 cores, 2 GB cgroup cap)"
+        run: |
+          pip install -q --break-system-packages numpy
+          CORES="${{ inputs.cores || '0-3' }}"; NT=$(python3 -c "a,b=('$CORES'.split('-')+['0'])[:2]; print(int(b)-int(a)+1 if b!='0' else 1)")
+          if sudo systemd-run --scope -q -p MemoryMax=2G -p MemorySwapMax=0 true 2>/dev/null; then LIM="sudo systemd-run --scope -q -p MemoryMax=2G -p MemorySwapMax=0 taskset -c $CORES"; echo "cgroup cap 2G: yes" | tee out/limits.txt
+          else LIM="sudo taskset -c $CORES"; echo "cgroup cap: unavailable" | tee out/limits.txt; fi
+          echo "cores $CORES threads $NT" | tee -a out/limits.txt
+          run() {  # name, args...
+            local n=$1; shift
+            /usr/bin/time -v -o out/time_$n.txt $LIM chroot $R env HOME=/root /opt/blender/blender -b --factory-startup --python-exit-code 1 --python /w/p3sam_interactive.py -- "$@" > out/log_$n.txt 2>&1 </dev/null \
+              && echo "OK $n" || { echo "FAILED $n"; tail -30 out/log_$n.txt; return 1; }
+            grep -E "Elapsed|Maximum resident" out/time_$n.txt; grep -E "^\[step|^P3I" out/log_$n.txt | cut -c1-300
+          }
+          run encode encode --mesh /w/in/char2.glb --cache /w/cache --models /opt/p3sam --threads $NT
+          ls -la w/cache | tee out/cache_files.txt; cat w/cache/meta.json | tee out/meta.json
+          python3 - <<'PY'
+          import numpy as np, json
+          P = np.load("w/cache/points.npy"); lo, hi = P.min(0), P.max(0)
+          def pick(fx, fy):
+              t = lo + (hi - lo) * np.array([fx, fy, 0.5]); i = np.argsort(((P[:, :2] - t[:2]) ** 2).sum(1))[:50]; return P[i[np.argmax(P[i, 2])]]
+          pts = {"head": (0.5, 0.93), "arm_l": (0.12, 0.72), "leg_l": (0.42, 0.2), "arm_r": (0.88, 0.72), "leg_r": (0.58, 0.2)}
+          open("out/prompts.txt", "w").write("\n".join(n + " " + ",".join(f"{x:.5f}" for x in pick(*f)) for n, f in pts.items()) + "\n")
+          PY
+          mkdir -p runs; fail=0
+          while read n pt; do
+            run prompt_$n prompt --cache /w/cache --models /opt/p3sam --point $pt --threads $NT || fail=1
+            python3 - "$n" "$pt" <<'PY'
+          import json, sys
+          n, pt = sys.argv[1], [float(x) for x in sys.argv[2].split(",")]
+          m = json.load(open("w/cache/masks.json")); k = len(m["candidates"])
+          json.dump({"point": pt, "chosen": min(1, k - 1), "masks": m}, open(f"runs/prompt_{n}.json", "w"))
+          json.dump(m, open(f"w/out/masks_{n}.json", "w"))
+          print(n, [(len(c["faces"]), c["score"]) for c in m["candidates"]])
+          PY
+          done < out/prompts.txt
+          python3 - <<'PY'
+          import json
+          parts = []
+          for n, nm in (("head", "Head"), ("arm_l", "Arm L"), ("leg_l", "Leg L")):
+              r = json.load(open(f"runs/prompt_{n}.json")); parts.append({"name": nm, "faces": r["masks"]["candidates"][r["chosen"]]["faces"]})
+          json.dump({"parts": parts}, open("w/labels.json", "w"))
+          PY
+          run split split --mesh /w/in/char2.glb --labels /w/labels.json --pegs 1 --peg-size 0.4 --out /w/out/split --models /opt/p3sam --threads $NT || fail=1
+          ls -la w/out/split | tee out/split_files.txt; cat w/out/split/split.json | tee out/split.json
+          /usr/bin/time -v -o out/time_autosplit.txt $LIM chroot $R env HOME=/root /opt/blender/blender -b --factory-startup --python-exit-code 1 --python /w/p3sam_split.py -- --mesh /w/in/char2.glb --out /w/out/auto --threads $NT > out/log_autosplit.txt 2>&1 </dev/null \
+            && echo "OK autosplit" || { echo "FAILED autosplit"; tail -20 out/log_autosplit.txt; fail=1; }
+          grep -E "Elapsed|Maximum resident" out/time_autosplit.txt; tail -2 out/log_autosplit.txt | cut -c1-300
+          cp w/out/auto/generation.json out/gen_autosplit.json 2>/dev/null || true
+          exit $fail
+      - name: Verify outputs + pictures
+        if: always()
+        run: |
+          pip install -q --break-system-packages trimesh numpy scipy matplotlib
+          mkdir -p pics
+          python3 tools/p3sam/interactive_preview.py --mesh w/in/char2.glb --runs runs --labels w/labels.json --out pics
+          python3 - <<'PY' | tee out/verify.txt
+          import glob, json, zipfile, io, trimesh
+          z = zipfile.ZipFile("w/out/split/parts.zip")
+          for n in z.namelist():
+              t = trimesh.load(io.BytesIO(z.read(n)), file_type="glb", force="mesh"); print("VERIFY", n, len(t.faces), "watertight", t.is_watertight)
+          pv = trimesh.load("w/out/split/preview.glb"); print("VERIFY preview", {k: (len(g.faces), g.visual.kind) for k, g in pv.geometry.items()})
+          print("VERIFY face count", json.load(open("w/cache/meta.json"))["faces"], len(trimesh.load("w/in/char2.glb", force="mesh").faces))
+          PY
+      - name: Push pictures + logs to p3sam-out/interactive
+        if: always()
+        run: |
+          git config --global user.name "p3sam-ci"; git config --global user.email "ci@users.noreply.github.com"
+          URL="https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git"
+          rm -rf pub && mkdir pub && cd pub && git init -q && git remote add origin "$URL"
+          git fetch -q --depth 1 origin p3sam-out 2>/dev/null && git checkout -q -b p3sam-out FETCH_HEAD || git checkout -q -b p3sam-out
+          rm -rf interactive && mkdir -p interactive/masks && cp -r ../out/* interactive/ && cp ../pics/*.png interactive/ 2>/dev/null || true
+          cp ../w/out/masks_*.json interactive/masks/ 2>/dev/null || true; cp ../w/out/split/split.json ../w/out/split/preview.glb interactive/ 2>/dev/null || true
+          echo "run ${{ github.run_id }} sha ${{ github.sha }}" > interactive/RUN.txt
+          git add -A && git commit -q -m "p3sam interactive run ${{ github.run_id }}" || true
+          for i in 1 2 3 4 5; do git push -q origin p3sam-out && break || { git pull -q --rebase origin p3sam-out; sleep 3; }; done
+      - name: Info json
+        run: python3 -c "import json;d=json.load(open('pack/p3sam_info.json'));print(d['version'], d.get('features'), sum(f['bytes'] for f in d['files'].values())/2**20, 'MB')"
+      - name: Publish pack version 2 (p3sam_py.zip + p3sam_info.json into release p3sam-v1)
+        if: inputs.publish
+        run: |
+          cd pack
+          gh release upload p3sam-v1 --clobber p3sam_py.zip
+          gh release upload p3sam-v1 --clobber p3sam_info.json
+          gh release view p3sam-v1 --json assets -q '.assets[]|[.name,.size]|@tsv'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: p3sam-interactive-logs, path: out, retention-days: 7 }

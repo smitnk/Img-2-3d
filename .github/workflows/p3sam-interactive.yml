@@ -44,6 +44,7 @@ jobs:
           sudo mkdir -p $R/w $R/opt/p3sam && sudo mount --bind $PWD/w $R/w && sudo mount --bind $PWD/pack $R/opt/p3sam
       - name: "Encode, 5 prompts, split, Auto Split regression (4 cores, 2 GB cgroup cap)"
         run: |
+          pip install -q --break-system-packages numpy
           CORES="${{ inputs.cores || '0-3' }}"; NT=$(python3 -c "a,b=('$CORES'.split('-')+['0'])[:2]; print(int(b)-int(a)+1 if b!='0' else 1)")
           if sudo systemd-run --scope -q -p MemoryMax=2G -p MemorySwapMax=0 true 2>/dev/null; then LIM="sudo systemd-run --scope -q -p MemoryMax=2G -p MemorySwapMax=0 taskset -c $CORES"; echo "cgroup cap 2G: yes" | tee out/limits.txt
           else LIM="sudo taskset -c $CORES"; echo "cgroup cap: unavailable" | tee out/limits.txt; fi

@@ -1,0 +1,10 @@
+total 4816
+drwxr-xr-x 2 root   root      4096 Nov 29 10:31 .
+drwxr-xr-x 3 runner runner    4096 Nov 29 10:31 ..
+-rw-r--r-- 1 root   root     44944 Nov 29 10:31 Arm_L.glb
+-rw-r--r-- 1 root   root    219524 Nov 29 10:31 Head.glb
+-rw-r--r-- 1 root   root    141240 Nov 29 10:31 Leg_L.glb
+-rw-r--r-- 1 root   root    639772 Nov 29 10:31 Rest.glb
+-rw-r--r-- 1 root   root    646300 Nov 29 10:31 parts.zip
+-rw-r--r-- 1 root   root   3215888 Nov 29 10:31 preview.glb
+-rw-r--r-- 1 root   root       464 Nov 29 10:31 split.json

@@ -1,0 +1,6 @@
+VERIFY Head.glb 9104 watertight True
+VERIFY Arm_L.glb 1830 watertight True
+VERIFY Leg_L.glb 5842 watertight True
+VERIFY Rest.glb 26602 watertight True
+VERIFY preview {'preview': (40000, 'texture')}
+VERIFY face count 40000 40000

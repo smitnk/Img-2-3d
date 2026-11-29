@@ -860,7 +860,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val preview = File(out, "preview.glb")
             val zip = File(out, "parts.zip")
             if (!preview.isFile) throw IllegalStateException("The split finished but wrote no preview.glb.")
-            val parts = JSONObject(labelsJson).optJSONArray("parts")?.length() ?: 0
+            // split.json lists the real parts (faces in no picked part become one extra "Rest" part)
+            val parts = runCatching { JSONObject(File(out, "split.json").readText()).getJSONArray("parts").length() }
+                .getOrDefault(JSONObject(labelsJson).optJSONArray("parts")?.length() ?: 0)
             val g = GltfMesh(preview.readBytes())
             library.add(
                 name = "${m.name} parts", source = Source.REFINED, writeGlb = { f -> preview.copyTo(f, overwrite = true) },

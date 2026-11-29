@@ -120,7 +120,7 @@ class HunyuanPaintPack(context: Context) : AssetPack(File(context.filesDir, "hun
  * release p3sam-v1 (p3sam-pack.yml). Tencent Hunyuan3D-Part licence: not for the EU, UK or South Korea.
  */
 class P3samPack(context: Context) : AssetPack(File(context.filesDir, "p3sam"), BuildConfig.P3SAM_BASE_URL, "p3sam_info.json",
-    1, "p3sam_py.zip")
+    2, "p3sam_py.zip") // v2: interactive Select parts (p3sam_interactive.py: encode / prompt / split); Auto Split works with v1 and v2
 
 class HunyuanMvPack(context: Context) : AssetPack(File(context.filesDir, "hunyuanmv"), BuildConfig.HUNYUANMV_BASE_URL, "hunyuan_info.json",
     1, "u2net.onnx")

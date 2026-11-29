@@ -12,7 +12,7 @@ import sys
 import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SCRIPTS = ["p3sam_phone.py", "p3s_np.py", "p3s_post.py", "p3s_split.py"]
+SCRIPTS = ["p3sam_phone.py", "p3s_np.py", "p3s_post.py", "p3s_split.py", "p3s_glb.py", "p3s_interactive.py"]
 
 
 def sha(path):
@@ -26,7 +26,8 @@ def sha(path):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--onnx", required=True)
-    ap.add_argument("--whl", required=True)
+    ap.add_argument("--whl", default="", help="cp312 aarch64 wheels (unpacked into pylibs/)")
+    ap.add_argument("--base-zip", default="", help="instead of --whl: reuse the pylibs/ of an older p3sam_py.zip")
     ap.add_argument("--license", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--version", type=int, default=1)
@@ -40,7 +41,12 @@ def main():
     with zipfile.ZipFile(os.path.join(a.out, "p3sam_py.zip"), "w", zipfile.ZIP_DEFLATED) as z:
         for s in SCRIPTS:
             z.write(os.path.join(HERE, s), s)
-        for w in sorted(glob.glob(os.path.join(a.whl, "*.whl"))):  # wheels unpacked into pylibs/ (put on sys.path by p3sam_split.py)
+        if a.base_zip:
+            with zipfile.ZipFile(a.base_zip) as bz:
+                for info in bz.infolist():
+                    if info.filename.startswith("pylibs/") and not info.is_dir():
+                        z.writestr(info.filename, bz.read(info))
+        for w in sorted(glob.glob(os.path.join(a.whl, "*.whl"))) if a.whl else []:  # wheels unpacked into pylibs/ (put on sys.path by p3sam_split.py)
             with zipfile.ZipFile(w) as wz:
                 for info in wz.infolist():
                     if not info.is_dir():
@@ -55,7 +61,7 @@ def main():
         assert os.path.getsize(os.path.join(a.out, f)) < 2 ** 31, f
         files[f] = {"bytes": os.path.getsize(os.path.join(a.out, f)), "sha256": sha(os.path.join(a.out, f))}
     files.pop("p3sam_info.json", None)
-    json.dump({"version": a.version, "model": "P3-SAM (Hunyuan3D-Part)", "precision": a.precision, "license": "Tencent Hunyuan3D-Part (not EU, UK, South Korea)", "files": files},
+    json.dump({"version": a.version, "model": "P3-SAM (Hunyuan3D-Part)", "precision": a.precision, "license": "Tencent Hunyuan3D-Part (not EU, UK, South Korea)", "features": ["auto_split", "interactive"] if a.version >= 2 else ["auto_split"], "files": files},
               open(os.path.join(a.out, "p3sam_info.json"), "w"), indent=1)
     print(sum(x["bytes"] for x in files.values()) / 2 ** 20, "MB total;", *files, sep="\n  ")
 

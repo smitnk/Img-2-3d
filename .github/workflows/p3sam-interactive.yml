@@ -50,7 +50,7 @@ jobs:
           else LIM="sudo taskset -c $CORES"; echo "cgroup cap: unavailable" | tee out/limits.txt; fi
           echo "cores $CORES threads $NT" | tee -a out/limits.txt
           run() {  # name, args...
-            n=$1; shift
+            local n=$1; shift
             /usr/bin/time -v -o out/time_$n.txt $LIM chroot $R env HOME=/root /opt/blender/blender -b --factory-startup --python-exit-code 1 --python /w/p3sam_interactive.py -- "$@" > out/log_$n.txt 2>&1 </dev/null \
               && echo "OK $n" || { echo "FAILED $n"; tail -30 out/log_$n.txt; return 1; }
             grep -E "Elapsed|Maximum resident" out/time_$n.txt; grep -E "^\[step|^P3I" out/log_$n.txt | cut -c1-300

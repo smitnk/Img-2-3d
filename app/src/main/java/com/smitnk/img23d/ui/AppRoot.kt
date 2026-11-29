@@ -91,6 +91,7 @@ fun AppRoot(state: UiState, settings: Settings, vm: AppViewModel, cb: AppCallbac
                     is Dest.PresetConfig -> PresetConfigScreen(dest.preset, state, vm)
                     Dest.Running -> RunningScreen(state, vm)
                     is Dest.Result -> vm.model(dest.id)?.let { ResultScreen(it, settings, vm, cb) }
+                    is Dest.Parts -> vm.model(dest.id)?.let { PartsEditorScreen(it, vm, cb) }
                 }
             }
         }
@@ -128,6 +129,7 @@ private fun titleFor(d: Dest) = when (d) {
     is Dest.PresetConfig -> d.preset.title
     Dest.Running -> "Working"
     is Dest.Result -> "Model"
+    is Dest.Parts -> "Select parts"
     else -> ""
 }
 

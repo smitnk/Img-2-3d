@@ -311,6 +311,10 @@ fun ResultScreen(m: Model, settings: Settings, vm: AppViewModel, cb: AppCallback
                     dismissButton = { TextButton(onClick = { splitOpen = false }) { Text("Cancel") } },
                 )
             }
+            OutlinedButton(onClick = { vm.openParts(m) }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) { // Select parts (tap): interactive Auto Split
+                Icon(Icons.Rounded.AutoFixHigh, null); Spacer(Modifier.width(8.dp))
+                Text(if (vm.state.collectAsState().value.p3samPack == PackStatus.Ready) "Select parts (tap)" else "Select parts (tap): download AI")
+            }
             m.partsZip?.let { z ->
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Button(onClick = { cb.shareFile(z, "application/zip", "Share parts") }, Modifier.weight(1f).heightIn(min = 48.dp)) { Icon(Icons.Rounded.Share, null); Spacer(Modifier.width(6.dp)); Text("Share parts ZIP") }

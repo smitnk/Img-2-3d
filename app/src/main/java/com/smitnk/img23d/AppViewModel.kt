@@ -22,6 +22,7 @@ import com.smitnk.img23d.ai.PhotoEnhancer
 import com.smitnk.img23d.body.CurioPack
 import com.smitnk.img23d.body.HunyuanPaintPack
 import com.smitnk.img23d.body.P3samPack
+import com.smitnk.img23d.parts.PartsController
 import com.smitnk.img23d.body.UnirigPack
 import com.smitnk.img23d.body.HunyuanMvPack
 import com.smitnk.img23d.body.HunyuanPack
@@ -78,6 +79,8 @@ sealed interface Dest {
     data class PresetConfig(val preset: Preset) : Dest
     data object Running : Dest
     data class Result(val id: String) : Dest
+    /** Select parts (tap): the interactive Auto Split editor for one model. */
+    data class Parts(val id: String) : Dest
 }
 
 data class RunState(
@@ -161,6 +164,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var job: Job? = null
     private var tripo: TripoSR? = null
 
+    /** Select parts (tap): editor session state + the AI encode / prompt calls (runs outside the Running screen, with its own progress). */
+    val partsEditor = PartsController(viewModelScope, runner, { s.threads }, { busy }, {
+        android.app.ActivityManager.MemoryInfo().also { app.getSystemService(android.app.ActivityManager::class.java).getMemoryInfo(it) }.totalMem
+    })
+
     private val packJobs = HashMap<String, Job>() // before init: refreshEngines() reads it
     init {
         refreshEngines()
@@ -179,6 +187,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val st = _state.value
         if (st.dest == Dest.Running) { cancel(); return true }
         if (st.stack.size <= 1) return false
+        if (st.dest is Dest.Parts) partsEditor.close()
         _state.update { it.copy(stack = it.stack.dropLast(1)) }
         return true
     }
@@ -820,6 +829,48 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     m.copyPhotosTo(n)
                     if (zip.isFile) zip.copyTo(File(n.dir, "parts.zip"), overwrite = true)
                 }
+        }
+    }
+
+    /** Select parts (tap): opens the editor (needs the P3-SAM pack like Auto Split; installs it and goes to Settings when missing). */
+    fun openParts(m: Model) {
+        if (!runtime.isReady()) { go(Dest.Settings); return }
+        if (!p3samPack.isReady()) { installP3samPack(); go(Dest.Settings); return }
+        go(Dest.Parts(m.id))
+    }
+
+    /**
+     * Split [m] by the parts picked in the editor ([labelsJson] = labels.json: {"parts":[{"name","faces"}]}). Saves "<name> parts"
+     * (coloured preview) as a new model and keeps the ZIP of closed per-part GLBs with it (same Share / Save ZIP buttons as Auto Split).
+     */
+    fun splitParts(m: Model, labelsJson: String, pegs: Boolean, pegSize: Float) {
+        if (!runtime.isReady()) { go(Dest.Settings); return }
+        if (!p3samPack.isReady()) { installP3samPack(); go(Dest.Settings); return }
+        launchJob("Split into parts", "Blender", 1) { report ->
+            val dir = runner.jobIn.apply { mkdirs() }
+            m.glb.copyTo(File(dir, "input.glb"), overwrite = true)
+            File(dir, "labels.json").writeText(labelsJson)
+            val t0 = System.currentTimeMillis()
+            val out = runner.runRaw("p3sam_interactive.py",
+                listOf("split", "--mesh", "/opt/job/input.glb", "--labels", "/opt/job/labels.json", "--pegs", if (pegs) "1" else "0",
+                    "--peg-size", pegSize.toString(), "--out", "/tmp/forge-job"), s.threadCount(), emptyList(), true) { l ->
+                report.line(l)
+                Regex("""\[step (\d+)/(\d+)]""").find(l)?.let { r -> report.stage("Splitting: step ${r.groupValues[1]} of ${r.groupValues[2]}", r.groupValues[1].toFloat() / r.groupValues[2].toFloat()) }
+            }
+            val preview = File(out, "preview.glb")
+            val zip = File(out, "parts.zip")
+            if (!preview.isFile) throw IllegalStateException("The split finished but wrote no preview.glb.")
+            val parts = JSONObject(labelsJson).optJSONArray("parts")?.length() ?: 0
+            val g = GltfMesh(preview.readBytes())
+            library.add(
+                name = "${m.name} parts", source = Source.REFINED, writeGlb = { f -> preview.copyTo(f, overwrite = true) },
+                vertices = g.positions.size / 3, faces = g.indices.size / 3, timings = mapOf("blender" to System.currentTimeMillis() - t0), peakMemMb = 0,
+                detail = "Split of ${m.name} into $parts hand-picked parts (Select parts)${if (pegs) ", with pegs and holes" else ""}. parts.zip holds one closed GLB per part.",
+                thumbnailFrom = m.thumbnail, extra = JSONObject().put("parts", parts),
+            ).also { n ->
+                m.copyPhotosTo(n)
+                if (zip.isFile) zip.copyTo(File(n.dir, "parts.zip"), overwrite = true)
+            }
         }
     }
 
